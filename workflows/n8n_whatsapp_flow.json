@@ -1,0 +1,120 @@
+{
+  "name": "Evolution API -> WhatsApp Post-Sale Sequence",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "pedido-status",
+        "options": {}
+      },
+      "id": "1",
+      "name": "Webhook Bling/Shopee",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [250, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.body.status }}",
+              "operation": "equal",
+              "value2": "producao"
+            }
+          ]
+        }
+      },
+      "id": "2",
+      "name": "Status é Produção?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [480, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=http://evolution-api:8080/message/sendText/estampas_bot",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "={{ $env.EVOLUTION_API_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"number\": \"{{ $json.body.phone }}\",\n  \"textMessage\": {\n    \"text\": \"Olá {{ $json.body.customer_name }}! Sua camiseta exclusiva entrou em produção na estamparia! Em breve enviaremos o código de rastreamento. 🎨👕\"\n  }\n}"
+      },
+      "id": "3",
+      "name": "WhatsApp: Em Produção",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [720, 200]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=http://evolution-api:8080/message/sendText/estampas_bot",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "={{ $env.EVOLUTION_API_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"number\": \"{{ $json.body.phone }}\",\n  \"textMessage\": {\n    \"text\": \"Seu pedido foi despachado! 🚀 Acompanhe a entrega com o código de rastreio: {{ $json.body.tracking_code }}\"\n  }\n}"
+      },
+      "id": "4",
+      "name": "WhatsApp: Enviado / Rastreio",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [720, 400]
+    }
+  ],
+  "connections": {
+    "Webhook Bling/Shopee": {
+      "main": [
+        [
+          {
+            "node": "Status é Produção?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Status é Produção?": {
+      "main": [
+        [
+          {
+            "node": "WhatsApp: Em Produção",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "WhatsApp: Enviado / Rastreio",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  }
+}

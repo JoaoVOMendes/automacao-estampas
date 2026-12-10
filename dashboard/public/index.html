@@ -1,0 +1,725 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Central Autônoma de Estampas</title>
+  <style>
+    :root {
+      --bg: #0d1117;
+      --card-bg: #161b22;
+      --border: #30363d;
+      --text: #c9d1d9;
+      --text-bright: #f0f6fc;
+      --accent: #238636;
+      --accent-hover: #2ea043;
+      --danger: #da3633;
+      --blue: #58a6ff;
+      --gold: #f1e05a;
+      --purple: #bc8cff;
+      --cyan: #39c5cf;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 24px;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding-bottom: 20px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 24px;
+      flex-wrap: wrap;
+      gap: 16px;
+    }
+    h1 { font-size: 24px; color: var(--text-bright); display: flex; align-items: center; gap: 10px; }
+    .badge {
+      font-size: 12px;
+      background: rgba(88, 166, 255, 0.15);
+      color: var(--blue);
+      padding: 4px 8px;
+      border-radius: 12px;
+      border: 1px solid var(--blue);
+    }
+    .badge-fase2 {
+      font-size: 12px;
+      background: rgba(57, 197, 207, 0.15);
+      color: var(--cyan);
+      padding: 4px 8px;
+      border-radius: 12px;
+      border: 1px solid var(--cyan);
+    }
+    .btn {
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      padding: 10px 16px;
+      border-radius: 6px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      transition: 0.2s;
+    }
+    .btn:hover { background: var(--accent-hover); }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-secondary {
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--text-bright);
+    }
+    .btn-secondary:hover { background: var(--border); }
+    .btn-upload { background: #1f6feb; }
+    .btn-upload:hover { background: #388bfd; }
+    .btn-theme { background: #8957e5; }
+    .btn-theme:hover { background: #9e6ff5; }
+    .btn-publish {
+      background: #8957e5;
+      color: #fff;
+      border: none;
+      padding: 7px 12px;
+      border-radius: 6px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      width: 100%;
+      justify-content: center;
+      margin-top: 8px;
+    }
+    .btn-publish:hover { background: #9e6ff5; }
+    .btn-published {
+      background: #238636 !important;
+      cursor: default;
+    }
+
+    .action-panels-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+    .action-box {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 14px;
+    }
+    .box-header h3 { font-size: 15px; color: var(--text-bright); display: flex; align-items: center; gap: 8px; }
+    .box-header p { font-size: 12px; color: #8b949e; margin-top: 4px; }
+    .box-form { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    .input-box {
+      background: #0d1117;
+      border: 1px solid var(--border);
+      color: var(--text-bright);
+      padding: 9px 12px;
+      border-radius: 6px;
+      font-size: 14px;
+      flex: 1;
+      min-width: 200px;
+    }
+
+    .stats-bar {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+    .stat-card {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 16px;
+    }
+    .stat-label { font-size: 12px; color: #8b949e; text-transform: uppercase; letter-spacing: 0.5px; }
+    .stat-value { font-size: 20px; font-weight: 700; color: var(--text-bright); margin-top: 4px; }
+
+    .filter-bar {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 20px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .filter-btn {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 6px 14px;
+      border-radius: 20px;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    .filter-btn.active {
+      background: var(--border);
+      color: var(--text-bright);
+      border-color: var(--blue);
+      font-weight: 600;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+      gap: 20px;
+    }
+    .card {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+    }
+    .card-badges {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      display: flex;
+      gap: 6px;
+      z-index: 2;
+    }
+    .mini-badge {
+      font-size: 11px;
+      font-weight: bold;
+      padding: 3px 8px;
+      border-radius: 10px;
+      backdrop-filter: blur(4px);
+    }
+    .badge-fav { background: rgba(241, 224, 90, 0.2); color: var(--gold); border: 1px solid var(--gold); }
+    .badge-top { background: rgba(188, 140, 255, 0.2); color: var(--purple); border: 1px solid var(--purple); }
+    .badge-pub { background: rgba(35, 134, 54, 0.2); color: #3fb950; border: 1px solid #3fb950; }
+
+    .card-preview {
+      width: 100%;
+      height: 280px;
+      background: #000;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    .card-preview img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
+    .card-body {
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      flex: 1;
+      justify-content: space-between;
+    }
+    .card-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text-bright);
+      word-break: break-all;
+      margin-bottom: 6px;
+    }
+    .card-meta {
+      font-size: 12px;
+      color: #8b949e;
+      margin-bottom: 8px;
+    }
+    .price-calculator {
+      background: #0d1117;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 10px;
+      font-size: 12px;
+      margin-bottom: 8px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .action-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+    }
+    .icon-btn {
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 6px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 12px;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .icon-btn:hover { background: var(--border); color: #fff; }
+    .icon-btn.active-fav { color: var(--gold); border-color: var(--gold); }
+    .icon-btn.active-top { color: var(--purple); border-color: var(--purple); }
+    .btn-delete { color: #f85149; }
+    .btn-delete:hover { background: rgba(218, 54, 51, 0.2); border-color: #f85149; }
+
+    #log-console {
+      margin-top: 24px;
+      background: #05070a;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 16px;
+      font-family: "Cascadia Code", Consolas, monospace;
+      font-size: 13px;
+      color: #7ee787;
+      max-height: 220px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div>
+      <h1>👕 Central Autônoma de Estampas <span class="badge">Painel Independente</span> <span class="badge-fase2">Fase 2 Ativa</span></h1>
+      <p style="font-size: 13px; color: #8b949e; margin-top: 4px;">Mineração de Tendências, Sugestão de Temas, Uploads Autorais e Vendas Integradas</p>
+    </div>
+    <div style="display: flex; gap: 10px;">
+      <button class="btn btn-secondary" onclick="loadTrendsRadar()">📡 Radar de Tendências</button>
+      <button class="btn btn-secondary" onclick="loadGallery()">🔄 Atualizar</button>
+      <button class="btn" id="btn-run" onclick="triggerCycle()">⚡ Minerar Coleção (3 Estampas)</button>
+    </div>
+  </header>
+
+  <!-- Radar de Tendências em Tempo Real (Fase 1 Reformulada) -->
+  <div id="trends-radar-panel" style="display: none; background: #161b22; border: 1px solid var(--border); border-radius: 8px; padding: 20px; margin-bottom: 24px;">
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
+      <div>
+        <h3 style="color: var(--text-bright); display: flex; align-items: center; gap: 8px;">📡 Radar de Tendências // Streetwear Intelligence</h3>
+        <p style="font-size: 13px; color: #8b949e; margin-top: 4px;">Termos em alta filtrados (sem marcas protegidas e sem ruído) com teses estéticas prontas para produção.</p>
+      </div>
+      <button class="btn btn-secondary" style="font-size: 12px;" onclick="closeTrendsRadar()">Fechar ✕</button>
+    </div>
+    <div id="trends-radar-list" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px;">
+      <!-- Preenchido via JS -->
+    </div>
+  </div>
+
+  <!-- Painéis de Ação Superior (Sugestão de Tema & Upload) -->
+  <div class="action-panels-grid">
+    <!-- Caixa 1: Sugerir Tema Personalizado -->
+    <div class="action-box">
+      <div class="box-header">
+        <h3>💡 Sugerir Tema para IA Gerar</h3>
+        <p>Digite qualquer ideia ou nicho (ex: <em>"dragão oriental vintage"</em>, <em>"skate astronauta grunge"</em>). A IA desenha, recorta e veste na camiseta.</p>
+      </div>
+      <form class="box-form" id="themeForm" onsubmit="handleThemeGenerate(event)">
+        <input type="text" id="themeInput" class="input-box" placeholder="Digite seu tema ou conceito..." required>
+        <select id="themeStyleSelect" class="input-box" style="max-width: 190px; background: #0d1117; color: #f0f6fc; border: 1px solid var(--border);">
+          <option value="box">📦 Editorial Box Reticular</option>
+          <option value="grunge">⚡ Liquid Grunge 90s</option>
+          <option value="minimal">🏛️ Swiss Minimal Bauhaus</option>
+          <option value="bootleg">🏆 Vintage Bootleg Rap Tee</option>
+        </select>
+        <button type="submit" class="btn btn-theme" id="btn-theme-submit">✨ Criar Estampa</button>
+      </form>
+    </div>
+
+    <!-- Caixa 2: Upload de Arte Autoral -->
+    <div class="action-box">
+      <div class="box-header">
+        <h3>🎨 Enviar Arte Autoral Própria</h3>
+        <p>Envie sua ilustração pronta. O sistema recorta o fundo automaticamente, escala para 300 DPI têxtil e gera os mockups.</p>
+      </div>
+      <form class="box-form" id="uploadForm" onsubmit="handleUpload(event)">
+        <input type="text" id="artName" class="input-box" placeholder="Nome da Peça (ex: Samurai)" required style="max-width: 140px;">
+        <select id="uploadStyleSelect" class="input-box" style="max-width: 180px; background: #0d1117; color: #f0f6fc; border: 1px solid var(--border);">
+          <option value="box">📦 Editorial Box Reticular</option>
+          <option value="grunge">⚡ Liquid Grunge 90s</option>
+          <option value="minimal">🏛️ Swiss Minimal Bauhaus</option>
+          <option value="bootleg">🏆 Vintage Bootleg Rap Tee</option>
+        </select>
+        <input type="file" id="artFile" accept="image/png, image/jpeg" required style="color: #8b949e; font-size: 12px; flex: 1;">
+        <button type="submit" class="btn btn-upload">🚀 Processar</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="stats-bar">
+    <div class="stat-card">
+      <div class="stat-label">Arquivos no Catálogo</div>
+      <div class="stat-value" id="stat-count">0</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">🛍️ Publicados na Loja</div>
+      <div class="stat-value" id="stat-pubs" style="color: #3fb950;">0</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">⭐ Favoritas</div>
+      <div class="stat-value" id="stat-favs" style="color: var(--gold);">0</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">🔥 Mais Vendidas</div>
+      <div class="stat-value" id="stat-tops" style="color: var(--purple);">0</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Margem Líquida Média</div>
+      <div class="stat-value" style="color: var(--cyan);">~R$ 39,90</div>
+    </div>
+  </div>
+
+  <div class="filter-bar">
+    <span style="font-size: 13px; color: #8b949e;">Filtrar:</span>
+    <button class="filter-btn active" onclick="setFilter('all', this)">Todas</button>
+    <button class="filter-btn" onclick="setFilter('published', this)">🛍️ Publicadas na Loja</button>
+    <button class="filter-btn" onclick="setFilter('favorites', this)">⭐ Favoritas</button>
+    <button class="filter-btn" onclick="setFilter('topsellers', this)">🔥 Mais Vendidas</button>
+    <button class="filter-btn" onclick="setFilter('mockups', this)">👕 Somente Mockups</button>
+  </div>
+
+  <div id="log-console"></div>
+
+  <div class="grid" id="gallery">
+    <div style="color: #8b949e;">Carregando catálogo de estampas...</div>
+  </div>
+
+  <script>
+    let allFiles = [];
+    let currentFilter = 'all';
+
+    async function loadGallery() {
+      try {
+        const res = await fetch('/api/outputs');
+        const data = await res.json();
+        allFiles = data.files || [];
+        
+        const favCount = allFiles.filter(f => f.isFavorite).length;
+        const topCount = allFiles.filter(f => f.isTopSeller).length;
+        const pubCount = allFiles.filter(f => f.isPublished).length;
+        
+        document.getElementById('stat-count').innerText = allFiles.length;
+        document.getElementById('stat-favs').innerText = favCount;
+        document.getElementById('stat-tops').innerText = topCount;
+        document.getElementById('stat-pubs').innerText = pubCount;
+
+        renderGallery();
+      } catch (err) {
+        console.error(err);
+      }
+    }
+
+    function setFilter(filter, el) {
+      currentFilter = filter;
+      document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+      el.classList.add('active');
+      renderGallery();
+    }
+
+    function renderGallery() {
+      const gallery = document.getElementById('gallery');
+      let filtered = allFiles;
+
+      if (currentFilter === 'favorites') {
+        filtered = allFiles.filter(f => f.isFavorite);
+      } else if (currentFilter === 'topsellers') {
+        filtered = allFiles.filter(f => f.isTopSeller);
+      } else if (currentFilter === 'published') {
+        filtered = allFiles.filter(f => f.isPublished);
+      } else if (currentFilter === 'mockups') {
+        filtered = allFiles.filter(f => f.name.includes('mockup') || f.name.includes('feed') || f.name.includes('stories'));
+      }
+
+      if (filtered.length === 0) {
+        gallery.innerHTML = '<div style="color: #8b949e; grid-column: 1/-1;">Nenhum arquivo encontrado para este filtro.</div>';
+        return;
+      }
+
+      gallery.innerHTML = filtered.map(file => {
+        const isImage = file.name.endsWith('.png') || file.name.endsWith('.jpg');
+        return `
+          <div class="card">
+            <div class="card-badges">
+              ${file.isPublished ? `<span class="mini-badge badge-pub">✓ Publicado na Loja</span>` : ''}
+              ${file.isFavorite ? `<span class="mini-badge badge-fav">⭐ Favorita</span>` : ''}
+              ${file.isTopSeller ? `<span class="mini-badge badge-top">🔥 Mais Vendida</span>` : ''}
+            </div>
+            <div class="card-preview">
+              ${isImage ? `<img src="${file.url}" alt="${file.name}">` : `<span style="color:#8b949e;">${file.name}</span>`}
+            </div>
+            <div class="card-body">
+              <div>
+                <div class="card-title">${file.name}</div>
+                <div class="card-meta">Tamanho: ${(file.size / 1024).toFixed(1)} KB</div>
+                
+                <div class="price-calculator">
+                  <span>Preço: <strong>R$ 99,90</strong> (Grade P-XGG)</span>
+                  <span style="color:#39c5cf;">Lucro: <strong>+R$ 39,90</strong></span>
+                </div>
+              </div>
+
+              <button class="btn-publish ${file.isPublished ? 'btn-published' : ''}" onclick="publishToStore('${file.name}', this)">
+                ${file.isPublished ? '✓ Produto Publicado no ERP' : '🚀 Publicar no Bling & Shopee'}
+              </button>
+
+              <div style="display: flex; gap: 6px; margin: 8px 0;">
+                <a href="${file.url}" target="_blank" style="flex:1; text-align:center; padding:6px; background:#21262d; border-radius:6px; color:#c9d1d9; text-decoration:none; font-size:12px;">🔍 Abrir</a>
+                <a href="${file.url}" download="${file.name}" style="flex:1; text-align:center; padding:6px; background:#21262d; border-radius:6px; color:#c9d1d9; text-decoration:none; font-size:12px;">⬇️ Baixar</a>
+              </div>
+              
+              <div class="action-row">
+                <div style="display:flex; gap:6px;">
+                  <button class="icon-btn ${file.isFavorite ? 'active-fav' : ''}" onclick="toggleFavorite('${file.name}')" title="Favoritar">
+                    ${file.isFavorite ? '⭐ Favoritada' : '☆ Favoritar'}
+                  </button>
+                  <button class="icon-btn ${file.isTopSeller ? 'active-top' : ''}" onclick="toggleTopSeller('${file.name}')" title="Marcar como Mais Vendida">
+                    ${file.isTopSeller ? '🔥 Campeã' : '🔥 Top Venda'}
+                  </button>
+                </div>
+                <button class="icon-btn btn-delete" onclick="deleteFile('${file.name}')" title="Excluir arquivo">🗑️</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    async function handleThemeGenerate(e) {
+      e.preventDefault();
+      const theme = document.getElementById('themeInput').value;
+      const style = document.getElementById('themeStyleSelect').value;
+      const btn = document.getElementById('btn-theme-submit');
+      const log = document.getElementById('log-console');
+
+      btn.disabled = true;
+      btn.innerText = '⏳ Criando Estampa...';
+      log.style.display = 'block';
+      log.innerText = `[IA CRIATIVA] Gerando estampa para o tema sugerido: '${theme}' no estilo: [${style.toUpperCase()}]...\n• Desenhando ilustração com IA\n• Recortando fundo via rembg neural\n• Aplicando motor tipográfico selecionado (${style})\n• Renderizando estampa 4500x5400 @ 300 DPI e mockups...\n`;
+
+      try {
+        const res = await fetch('/api/generate-theme', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ theme, style })
+        });
+        const data = await res.json();
+        if (data.success) {
+          log.innerText += `\n[OK] Estampa criada com sucesso! SKU: TSHIRT-${data.slug}\nPeça pronta para publicação comercial!`;
+          document.getElementById('themeForm').reset();
+          );
+      document.getElementById('btn-theme-submit').click();
+    }
+
+    loadGallery();
+        } else {
+          log.innerText += `\n[AVISO] ${data.error}`;
+        }
+      } catch (err) {
+        log.innerText += `\n[ERRO] ${err.message}`;
+      } finally {
+        btn.disabled = false;
+        btn.innerText = '✨ Criar Estampa';
+      }
+    }
+
+    async function publishToStore(filename, btn) {
+      if (btn.classList.contains('btn-published')) {
+        alert('Este produto já foi cadastrado e sincronizado com o ERP!');
+        return;
+      }
+      btn.disabled = true;
+      btn.innerText = '⏳ Sincronizando com Bling ERP...';
+      
+      const log = document.getElementById('log-console');
+      log.style.display = 'block';
+      log.innerText = `[FASE 2] Publicando '${filename}'...\n• Gerando variações de tamanho: P, M, G, GG, XGG\n• Fixando NCM têxtil 6109.10.00\n• Cadastrando no ERP Bling & Shopee...\n`;
+
+      try {
+        const res = await fetch('/api/publish-product', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ filename, price: 99.90 })
+        });
+        const data = await res.json();
+        if (data.success) {
+          log.innerText += `\n[OK] Produto registrado no ERP! SKU: ${data.product.sku_pai}\nLucro Estimado: R$ ${data.product.margens.net_profit} por unidade vendida.`;
+          );
+      document.getElementById('btn-theme-submit').click();
+    }
+
+    loadGallery();
+        } else {
+          log.innerText += `\n[ERRO] ${data.error}`;
+        }
+      } catch (err) {
+        log.innerText += `\n[ERRO] ${err.message}`;
+      }
+    }
+
+    async function toggleFavorite(filename) {
+      await fetch('/api/toggle-favorite', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ filename })
+      });
+      );
+      document.getElementById('btn-theme-submit').click();
+    }
+
+    loadGallery();
+    }
+
+    async function toggleTopSeller(filename) {
+      await fetch('/api/toggle-topseller', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ filename })
+      });
+      );
+      document.getElementById('btn-theme-submit').click();
+    }
+
+    loadGallery();
+    }
+
+    async function deleteFile(filename) {
+      if (!confirm(`Tem certeza que deseja excluir '${filename}'?`)) return;
+      await fetch('/api/delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ filename })
+      });
+      );
+      document.getElementById('btn-theme-submit').click();
+    }
+
+    loadGallery();
+    }
+
+    async function handleUpload(e) {
+      e.preventDefault();
+      const artName = document.getElementById('artName').value;
+      const style = document.getElementById('uploadStyleSelect').value;
+      const fileInput = document.getElementById('artFile');
+      if (!fileInput.files[0]) return;
+
+      const formData = new FormData();
+      formData.append('artName', artName);
+      formData.append('style', style);
+      formData.append('artFile', fileInput.files[0]);
+
+      const log = document.getElementById('log-console');
+      log.style.display = 'block';
+      log.innerText = `Processando trabalho autoral '${artName}' com estilo [${style.toUpperCase()}]...\n• Recortando fundo cirúrgico\n• Aplicando composição e grid do estilo escolhido\n• Fixando 300 DPI têxtil (4500x5400)\n• Projetando mockup na camiseta preta...\n`;
+
+      try {
+        const res = await fetch('/api/upload', {
+          method: 'POST',
+          body: formData
+        });
+        const data = await res.json();
+        if (data.success) {
+          log.innerText += `\n[OK] Estampa processada com sucesso! SKU: ${data.slug}`;
+          document.getElementById('uploadForm').reset();
+          );
+      document.getElementById('btn-theme-submit').click();
+    }
+
+    loadGallery();
+        } else {
+          log.innerText += `\n[ERRO] ${data.error}`;
+        }
+      } catch (err) {
+        log.innerText += `\n[ERRO] ${err.message}`;
+      }
+    }
+
+    async function triggerCycle() {
+      const btn = document.getElementById('btn-run');
+      const log = document.getElementById('log-console');
+      
+      btn.disabled = true;
+      btn.innerText = '⏳ Minerando Tendências...';
+      log.style.display = 'block';
+      log.innerText = 'Iniciando ciclo autônomo (Google Trends -> IA Real -> Recorte Neural -> Mockup 300 DPI)...\n';
+
+      try {
+        const res = await fetch('/api/run-cycle', { method: 'POST' });
+        const result = await res.json();
+        log.innerText += '\n' + (result.output || result.error || 'Ciclo finalizado.');
+        );
+      document.getElementById('btn-theme-submit').click();
+    }
+
+    loadGallery();
+      } catch (err) {
+        log.innerText += '\nErro ao executar: ' + err.message;
+      } finally {
+        btn.disabled = false;
+        btn.innerText = '⚡ Minerar Coleção (3 Estampas)';
+      }
+    }
+
+    );
+      document.getElementById('btn-theme-submit').click();
+    }
+
+    
+    async function loadTrendsRadar() {
+      const panel = document.getElementById('trends-radar-panel');
+      const list = document.getElementById('trends-radar-list');
+      panel.style.display = 'block';
+      list.innerHTML = '<div style="color: #8b949e; padding: 20px;">📡 Conectando ao Google Trends & Radar Têxtil...</div>';
+
+      try {
+        const res = await fetch('/api/trends-report');
+        const data = await res.json();
+        if (data.success && data.niches && data.niches.length > 0) {
+          list.innerHTML = data.niches.map(n => `
+            <div style="background: #0d1117; border: 1px solid var(--border); border-radius: 6px; padding: 14px; display: flex; flex-direction: column; justify-content: space-between;">
+              <div>
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                  <span style="font-size: 11px; background: rgba(88, 166, 255, 0.15); color: var(--blue); padding: 2px 6px; border-radius: 8px; border: 1px solid var(--blue);">Score: ${n.score}/100</span>
+                  <span style="font-size: 11px; color: #8b949e;">${n.style.toUpperCase()}</span>
+                </div>
+                <h4 style="color: var(--text-bright); font-size: 14px; margin-bottom: 4px;">${n.concept}</h4>
+                <p style="font-size: 12px; color: #8b949e; margin-bottom: 10px;">${n.category} • ${n.subtitle}</p>
+              </div>
+              <button class="btn btn-theme" style="width: 100%; font-size: 12px; padding: 6px;" onclick="applyNicheToGenerate('${n.concept}', '${n.style}')">
+                ✨ Gerar Estampa Deste Nicho
+              </button>
+            </div>
+          `).join('');
+        } else {
+          list.innerHTML = '<div style="color: #f85149;">Não foi possível carregar as tendências no momento.</div>';
+        }
+      } catch (err) {
+        list.innerHTML = `<div style="color: #f85149;">Erro: ${err.message}</div>`;
+      }
+    }
+
+    function closeTrendsRadar() {
+      document.getElementById('trends-radar-panel').style.display = 'none';
+    }
+
+    function applyNicheToGenerate(concept, style) {
+      document.getElementById('themeInput').value = concept;
+      document.getElementById('themeStyleSelect').value = style;
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      document.getElementById('btn-theme-submit').click();
+    }
+
+    loadGallery();
+  </script>
+</body>
+</html>
