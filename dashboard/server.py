@@ -67,6 +67,10 @@ class EstampasHandler(SimpleHTTPRequestHandler):
         self.wfile.write(json.dumps(data).encode("utf-8"))
 
     def do_GET(self):
+        if self.path.split("?")[0] == "/api/health":
+            self.send_json({"status": "ok", "service": "automacao-estampas"})
+            return
+
         if self.path == "/api/outputs":
             meta = load_metadata()
             files = []
@@ -365,6 +369,44 @@ class EstampasHandler(SimpleHTTPRequestHandler):
                 self.send_json({"success": True})
             else:
                 self.send_json({"error": "Arquivo nao encontrado"}, 404)
+            return
+
+        # 8. Aprovar / Reprovar Produto
+        if self.path.split("?")[0] == "/api/products/approve":
+            length = int(self.headers.get("Content-Length", 0))
+            try:
+                body = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
+            except Exception:
+                self.send_json({"error": "JSON invalido"}, 400)
+                return
+
+            filename = body.get("filename")
+            if (
+                not isinstance(filename, str)
+                or not filename.strip()
+                or "/" in filename
+                or "\\" in filename
+                or ".." in filename
+            ):
+                self.send_json({"error": "filename invalido"}, 400)
+                return
+
+            filename = filename.strip()
+            approved = bool(body.get("approved", True))
+            meta = load_metadata()
+            approved_list = meta.get("approved", [])
+            if approved and filename not in approved_list:
+                approved_list.append(filename)
+            elif not approved and filename in approved_list:
+                approved_list.remove(filename)
+            meta["approved"] = approved_list
+            save_metadata(meta)
+            self.send_json({
+                "success": True,
+                "filename": filename,
+                "approved": approved,
+                "approved_count": len(approved_list),
+            })
             return
 
         self.send_response(404)

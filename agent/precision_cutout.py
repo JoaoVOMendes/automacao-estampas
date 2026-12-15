@@ -10,7 +10,11 @@ import os
 import io
 import numpy as np
 from PIL import Image, ImageFilter, ImageOps
-import rembg
+
+try:
+    import rembg
+except ImportError:
+    rembg = None
 
 
 class PrecisionCutout:
@@ -19,6 +23,8 @@ class PrecisionCutout:
         """
         Executa recorte cirúrgico com remoção de halos e suavização de bordas.
         """
+        if rembg is None:
+            raise RuntimeError("rembg is required for PrecisionCutout.clean_cutout")
         print(f"[*] Executando recorte cirúrgico de estampa: {input_path}")
         with open(input_path, "rb") as f:
             input_bytes = f.read()

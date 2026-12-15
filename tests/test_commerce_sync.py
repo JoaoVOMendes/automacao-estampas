@@ -1,0 +1,164 @@
+import requests
+
+import agent.commerce_sync as commerce_mod
+from agent.commerce_sync import CommerceSync
+
+
+class _FakeResponse:
+    def __init__(self, status_code: int, payload=None, headers=None):
+        self.status_code = status_code
+        self._payload = payload if payload is not None else {}
+        self.headers = headers or {}
+
+    def json(self):
+        return self._payload
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            err = requests.HTTPError(f"HTTP {self.status_code}")
+            err.response = self
+            raise err
+
+
+def test_register_product_idempotency_by_external_order_and_sku(monkeypatch):
+    calls = []
+
+    def fake_post(url, json=None, headers=None, timeout=10):
+        calls.append({"url": url, "json": json, "headers": headers, "timeout": timeout})
+        return _FakeResponse(201, {"data": {"id": 9001}, "sku": json["codigo"]})
+
+    monkeypatch.setattr(commerce_mod.requests, "post", fake_post)
+    sync = CommerceSync(bling_api_key="test-token-value")
+
+    first = sync.register_product_bling({
+        "external_order_id": "ORD-100",
+        "sku": "TSHIRT-KITSUNE",
+        "title": "Camiseta Kitsune",
+        "price": 99.9,
+    })
+    replay = sync.register_product_bling({
+        "external_order_id": "ORD-100",
+        "sku": "TSHIRT-KITSUNE",
+        "title": "Camiseta Kitsune",
+        "price": 99.9,
+    })
+    other = sync.register_product_bling({
+        "external_order_id": "ORD-101",
+        "sku": "TSHIRT-KITSUNE",
+        "title": "Camiseta Kitsune",
+    })
+
+    assert len(calls) == 2
+    assert calls[0]["headers"]["Idempotency-Key"] == "bling:order=ORD-100:sku=TSHIRT-KITSUNE"
+    assert first["data"]["id"] == 9001
+    assert replay["idempotent_replay"] is True
+    assert replay["data"]["id"] == 9001
+    assert "idempotent_replay" not in other
+
+
+def test_whatsapp_update_idempotency_per_status_and_legacy_calls(monkeypatch):
+    calls = []
+
+    def fake_post(url, json=None, headers=None, timeout=10):
+        calls.append({"url": url, "json": json, "headers": headers})
+        return _FakeResponse(200, {"status": "sent", "count": len(calls)})
+
+    monkeypatch.setattr(commerce_mod.requests, "post", fake_post)
+    sync = CommerceSync(evolution_key="evo-test-token")
+
+    r1 = sync.send_whatsapp_order_update(
+        phone="5511999990000",
+        customer_name="Ana",
+        status="producao",
+        external_order_id="ORD-55",
+    )
+    r1_dup = sync.send_whatsapp_order_update(
+        phone="5511999990000",
+        customer_name="Ana",
+        status="producao",
+        external_order_id="ORD-55",
+    )
+    r2 = sync.send_whatsapp_order_update(
+        phone="5511999990000",
+        customer_name="Ana",
+        status="enviado",
+        tracking_code="BR123",
+        external_order_id="ORD-55",
+    )
+    # Without external_order_id/sku, legacy callers are not suppressed.
+    legacy_a = sync.send_whatsapp_order_update("5511999990000", "Ana", "entregue")
+    legacy_b = sync.send_whatsapp_order_update("5511999990000", "Ana", "entregue")
+
+    assert len(calls) == 4
+    assert r1["count"] == 1
+    assert r1_dup["idempotent_replay"] is True
+    assert r1_dup["count"] == 1
+    assert r2["count"] == 2
+    assert legacy_a["count"] == 3
+    assert legacy_b["count"] == 4
+
+
+def test_http_429_exponential_backoff_and_retry_after(monkeypatch):
+    sleeps = []
+    responses = iter([
+        _FakeResponse(429, {"error": "rate limited"}),
+        _FakeResponse(429, {"error": "rate limited"}, headers={"Retry-After": "1.5"}),
+        _FakeResponse(429, {"error": "rate limited"}),
+        _FakeResponse(200, {"status": "ok", "id": 42}),
+    ])
+
+    def fake_post(url, json=None, headers=None, timeout=10):
+        return next(responses)
+
+    monkeypatch.setattr(commerce_mod.requests, "post", fake_post)
+    sync = CommerceSync(
+        bling_api_key="test-token-value",
+        max_retries=3,
+        backoff_base=0.5,
+        backoff_max=3.0,
+        sleep_fn=sleeps.append,
+    )
+
+    result = sync.register_product_bling({"sku": "SKU-429", "title": "Teste 429"})
+
+    assert result == {"status": "ok", "id": 42}
+    # Attempt 0 -> 0.5 * 2^0 = 0.5; Attempt 1 -> Retry-After 1.5; Attempt 2 -> 0.5 * 2^2 = 2.0
+    assert sleeps == [0.5, 1.5, 2.0]
+
+
+def test_http_429_exhaustion_does_not_poison_idempotency_cache(monkeypatch):
+    sleeps = []
+    attempts = 0
+
+    def fake_post(url, json=None, headers=None, timeout=10):
+        nonlocal attempts
+        attempts += 1
+        if attempts <= 3:
+            return _FakeResponse(429, {"error": "still limited"})
+        return _FakeResponse(200, {"status": "recovered", "id": 77})
+
+    monkeypatch.setattr(commerce_mod.requests, "post", fake_post)
+    sync = CommerceSync(
+        bling_api_key="test-token-value",
+        max_retries=2,
+        backoff_base=0.25,
+        backoff_max=1.0,
+        sleep_fn=sleeps.append,
+    )
+
+    failed = sync.register_product_bling({"external_order_id": "ORD-ERR", "sku": "SKU-ERR"})
+    assert failed["status"] == "error"
+    assert sleeps == [0.25, 0.5]
+
+    recovered = sync.register_product_bling({"external_order_id": "ORD-ERR", "sku": "SKU-ERR"})
+    assert recovered == {"status": "recovered", "id": 77}
+
+
+def test_sandbox_mode_respects_idempotency():
+    sync = CommerceSync(bling_api_key="", evolution_key="")
+    first = sync.register_product_bling({"sku": "SANDBOX-1", "title": "Sandbox"})
+    second = sync.register_product_bling({"sku": "SANDBOX-1", "title": "Sandbox"})
+
+    assert first["simulated"] is True
+    assert second["simulated"] is True
+    assert second["idempotent_replay"] is True
