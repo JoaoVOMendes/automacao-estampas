@@ -111,3 +111,47 @@ def test_product_builder_package_and_margins():
     assert pkg["sku_pai"] == "TSHIRT-SAMURAI"
     assert len(pkg["variacoes"]) == 5
     assert pkg["margens"]["net_profit"] == pytest.approx(42.0)
+
+
+def test_costs_summary_endpoint_uses_explicit_and_safe_defaults(dashboard_url):
+    base_url, meta_file = dashboard_url
+
+    empty_res = requests.get(f"{base_url}/api/costs/summary", timeout=5)
+    assert empty_res.status_code == 200
+    empty_data = empty_res.json()
+    assert empty_data["success"] is True
+    assert empty_data["summary"]["sku_count"] == 0
+    assert empty_data["summary"]["total_net_profit"] == 0.0
+
+    meta_file.write_text(
+        json.dumps({
+            "published": ["SAMPLE_300dpi.png"],
+            "favorites": [],
+            "top_sellers": [],
+            "sku_costs": {
+                "TSHIRT-CUSTOM": {"sale_price": 120.0, "cogs": 45.0, "quantity": 2},
+                "BAD_ENTRY_300dpi.png": {"sale_price": -10, "cogs": "invalid", "quantity": 1},
+            },
+        }),
+        encoding="utf-8",
+    )
+
+    res = requests.get(f"{base_url}/api/costs/summary", timeout=5)
+    assert res.status_code == 200
+    payload = res.json()
+    by_sku = {item["sku"]: item for item in payload["items"]}
+
+    assert by_sku["TSHIRT-CUSTOM"]["used_defaults"] is False
+    assert by_sku["TSHIRT-CUSTOM"]["net_profit"] == pytest.approx(53.4)
+    assert by_sku["TSHIRT-CUSTOM"]["total_net_profit"] == pytest.approx(106.8)
+    assert by_sku["TSHIRT-CUSTOM"]["margin_percent"] == pytest.approx(44.5)
+
+    assert by_sku["TSHIRT-SAMPLE"]["used_defaults"] is True
+    assert by_sku["TSHIRT-SAMPLE"]["cogs"] == pytest.approx(42.0)
+    assert by_sku["TSHIRT-BAD"]["used_defaults"] is True
+    assert by_sku["TSHIRT-BAD"]["sale_price"] == pytest.approx(99.9)
+    assert payload["summary"]["sku_count"] == 3
+    assert payload["summary"]["total_units"] == 4
+
+    bad_q = requests.get(f"{base_url}/api/costs/summary?default_cogs=-5", timeout=5)
+    assert bad_q.status_code == 400

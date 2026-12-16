@@ -33,6 +33,13 @@ from trends_analyzer import TrendsAnalyzer
 from precision_cutout import PrecisionCutout
 from typography_engine_v4 import HighFashionTypographyEngineV4
 from multi_style_engine import MultiStyleTypographyEngine
+from marketplace_connector import (
+    DEFAULT_COGS,
+    DEFAULT_MARKETPLACE_FEE_PERCENT,
+    DEFAULT_SALE_PRICE,
+    DEFAULT_TAX_PERCENT,
+    summarize_metadata_costs,
+)
 
 
 def load_metadata():
@@ -69,6 +76,30 @@ class EstampasHandler(SimpleHTTPRequestHandler):
     def do_GET(self):
         if self.path.split("?")[0] == "/api/health":
             self.send_json({"status": "ok", "service": "automacao-estampas"})
+            return
+
+        if self.path.split("?")[0] == "/api/costs/summary":
+            query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            try:
+                def _qfloat(key, default):
+                    if key not in query:
+                        return default
+                    val = float(query[key][0])
+                    if val < 0:
+                        raise ValueError(key)
+                    return val
+
+                summary = summarize_metadata_costs(
+                    load_metadata(),
+                    default_price=_qfloat("default_price", DEFAULT_SALE_PRICE),
+                    default_cogs=_qfloat("default_cogs", DEFAULT_COGS),
+                    default_fee_percent=_qfloat("fee_percent", DEFAULT_MARKETPLACE_FEE_PERCENT),
+                    default_tax_percent=_qfloat("tax_percent", DEFAULT_TAX_PERCENT),
+                )
+            except (TypeError, ValueError):
+                self.send_json({"success": False, "error": "Parametros de custo invalidos"}, 400)
+                return
+            self.send_json({"success": True, **summary})
             return
 
         if self.path == "/api/outputs":
