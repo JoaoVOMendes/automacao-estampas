@@ -21,13 +21,14 @@ OUTPUTS_DIR = os.path.join(BASE_DIR, "assets", "outputs")
 TEMPLATES_DIR = os.path.join(BASE_DIR, "assets", "templates")
 METADATA_FILE = os.path.join(os.path.dirname(__file__), "metadata.json")
 ORCHESTRATOR_SCRIPT = os.path.join(BASE_DIR, "agent", "orchestrator.py")
+WEBHOOK_IDEMPOTENCY_STORE = {}
 
 # Garante acesso aos módulos do agente
 sys.path.append(os.path.join(BASE_DIR, "agent"))
 from image_pipeline import GraphicPipeline
 from mockup_engine import MockupEngine
 from product_builder import ProductBuilder
-from commerce_sync import CommerceSync
+from commerce_sync import CommerceSync, verify_shopify_hmac
 from image_generator import HybridImageGenerator
 from trends_analyzer import TrendsAnalyzer
 from precision_cutout import PrecisionCutout
@@ -438,6 +439,34 @@ class EstampasHandler(SimpleHTTPRequestHandler):
                 "approved": approved,
                 "approved_count": len(approved_list),
             })
+            return
+
+        # 9. Webhook de Pedidos POD / Fulfillment (HMAC Shopify + Idempotencia)
+        if self.path.split("?")[0] == "/api/webhooks/orders":
+            length = int(self.headers.get("Content-Length", 0))
+            raw_body = self.rfile.read(length) if length > 0 else b""
+            hmac_header = self.headers.get("X-Shopify-Hmac-Sha256")
+            if not verify_shopify_hmac(raw_body, hmac_header):
+                self.send_json({"success": False, "error": "Invalid webhook signature"}, 401)
+                return
+
+            try:
+                body = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+                if not isinstance(body, dict):
+                    raise ValueError("Webhook body must be a JSON object")
+            except Exception:
+                self.send_json({"success": False, "error": "JSON invalido"}, 400)
+                return
+
+            event_id = self.headers.get("X-Shopify-Webhook-Id")
+            try:
+                commerce = CommerceSync(idempotency_store=WEBHOOK_IDEMPOTENCY_STORE)
+                result = commerce.process_order_webhook(body, event_id=event_id)
+            except ValueError as e:
+                self.send_json({"success": False, "error": str(e)}, 400)
+                return
+
+            self.send_json({"success": True, **result})
             return
 
         self.send_response(404)

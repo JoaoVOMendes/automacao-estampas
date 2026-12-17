@@ -1,7 +1,10 @@
+import base64
+import hashlib
+import hmac
 import requests
 
 import agent.commerce_sync as commerce_mod
-from agent.commerce_sync import CommerceSync
+from agent.commerce_sync import CommerceSync, verify_shopify_hmac
 
 
 class _FakeResponse:
@@ -162,3 +165,46 @@ def test_sandbox_mode_respects_idempotency():
     assert first["simulated"] is True
     assert second["simulated"] is True
     assert second["idempotent_replay"] is True
+
+
+def test_verify_shopify_hmac_validation(monkeypatch):
+    secret = "shopify_test_secret_123"
+    body = b'{"id": 5001, "line_items": [{"sku": "TSHIRT-KAIJU"}]}'
+    valid_sig = base64.b64encode(hmac.new(secret.encode("utf-8"), body, hashlib.sha256).digest()).decode("ascii")
+
+    monkeypatch.setenv("SHOPIFY_WEBHOOK_SECRET", secret)
+    assert verify_shopify_hmac(body, valid_sig) is True
+    assert verify_shopify_hmac(body + b" ", valid_sig) is False
+    assert verify_shopify_hmac(body, "invalid-sig") is False
+    assert verify_shopify_hmac(body, None) is False
+
+    monkeypatch.delenv("SHOPIFY_WEBHOOK_SECRET", raising=False)
+    assert verify_shopify_hmac(body, valid_sig) is False
+
+
+def test_process_order_webhook_idempotent(monkeypatch):
+    calls = []
+
+    def fake_post(url, json=None, headers=None, timeout=10):
+        calls.append({"url": url, "json": json, "headers": headers})
+        return _FakeResponse(200, {"status": "ok", "id": len(calls)})
+
+    monkeypatch.setattr(commerce_mod.requests, "post", fake_post)
+    sync = CommerceSync(bling_api_key="test-token", evolution_key="evo-token")
+    payload = {
+        "id": 7788,
+        "fulfillment_status": "fulfilled",
+        "tracking_number": "BR999",
+        "customer": {"first_name": "Lucas", "phone": "5511988887777"},
+        "line_items": [{"sku": "TSHIRT-ONI", "title": "Camiseta Oni", "price": "109.90"}],
+    }
+
+    first = sync.process_order_webhook(payload, event_id="evt-01")
+    replay = sync.process_order_webhook(payload, event_id="evt-01")
+
+    assert first["status"] == "processed"
+    assert first["order_id"] == "7788"
+    assert first["sku"] == "TSHIRT-ONI"
+    assert len(calls) == 2
+    assert replay["idempotent_replay"] is True
+    assert len(calls) == 2

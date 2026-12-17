@@ -1,3 +1,6 @@
+import base64
+import hashlib
+import hmac
 import json
 import threading
 from http.server import HTTPServer
@@ -20,6 +23,7 @@ def dashboard_url(tmp_path, monkeypatch):
 
     monkeypatch.setattr(server_mod, "OUTPUTS_DIR", str(outputs_dir))
     monkeypatch.setattr(server_mod, "METADATA_FILE", str(meta_file))
+    monkeypatch.setattr(server_mod, "WEBHOOK_IDEMPOTENCY_STORE", {})
 
     httpd = HTTPServer(("127.0.0.1", 0), server_mod.EstampasHandler)
     port = httpd.server_address[1]
@@ -155,3 +159,62 @@ def test_costs_summary_endpoint_uses_explicit_and_safe_defaults(dashboard_url):
 
     bad_q = requests.get(f"{base_url}/api/costs/summary?default_cogs=-5", timeout=5)
     assert bad_q.status_code == 400
+
+
+def test_orders_webhook_hmac_and_idempotency(dashboard_url, monkeypatch):
+    base_url, _ = dashboard_url
+    secret = "whsec_unit_test_secret"
+    monkeypatch.setenv("SHOPIFY_WEBHOOK_SECRET", secret)
+    monkeypatch.delenv("BLING_API_KEY", raising=False)
+    monkeypatch.delenv("EVOLUTION_API_KEY", raising=False)
+
+    payload = {
+        "id": 90210,
+        "fulfillment_status": "fulfilled",
+        "line_items": [{"sku": "TSHIRT-RONIN", "title": "Camiseta Ronin", "price": "119.90"}],
+    }
+    raw_body = json.dumps(payload).encode("utf-8")
+    sig = base64.b64encode(hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).digest()).decode("ascii")
+
+    missing_sig = requests.post(f"{base_url}/api/webhooks/orders", data=raw_body, timeout=5)
+    assert missing_sig.status_code == 401
+
+    bad_sig = requests.post(
+        f"{base_url}/api/webhooks/orders",
+        data=raw_body,
+        headers={"X-Shopify-Hmac-Sha256": "wrong-signature"},
+        timeout=5,
+    )
+    assert bad_sig.status_code == 401
+
+    first = requests.post(
+        f"{base_url}/api/webhooks/orders",
+        data=raw_body,
+        headers={"X-Shopify-Hmac-Sha256": sig, "X-Shopify-Webhook-Id": "wh-evt-90210"},
+        timeout=5,
+    )
+    assert first.status_code == 200
+    first_data = first.json()
+    assert first_data["success"] is True
+    assert first_data["order_id"] == "90210"
+    assert first_data["sku"] == "TSHIRT-RONIN"
+    assert "idempotent_replay" not in first_data
+
+    replay = requests.post(
+        f"{base_url}/api/webhooks/orders",
+        data=raw_body,
+        headers={"X-Shopify-Hmac-Sha256": sig, "X-Shopify-Webhook-Id": "wh-evt-90210"},
+        timeout=5,
+    )
+    assert replay.status_code == 200
+    assert replay.json()["idempotent_replay"] is True
+
+    bad_body = b"{}"
+    bad_body_sig = base64.b64encode(hmac.new(secret.encode("utf-8"), bad_body, hashlib.sha256).digest()).decode("ascii")
+    missing_id = requests.post(
+        f"{base_url}/api/webhooks/orders",
+        data=bad_body,
+        headers={"X-Shopify-Hmac-Sha256": bad_body_sig},
+        timeout=5,
+    )
+    assert missing_id.status_code == 400

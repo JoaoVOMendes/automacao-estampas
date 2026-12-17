@@ -5,10 +5,27 @@ Módulo de Integração com E-commerce & Notificações de Pós-Venda:
 - Disparo de notificações via WhatsApp (Evolution API) em sincronia com o n8n
 """
 
+import base64
+import hashlib
+import hmac
 import os
 import time
 import requests
 from typing import Callable, Dict, Any, Optional
+
+
+def verify_shopify_hmac(
+    raw_body: bytes,
+    hmac_header: Optional[str],
+    secret: Optional[str] = None,
+) -> bool:
+    """Validate base64-encoded X-Shopify-Hmac-Sha256 header against raw request bytes."""
+    secret_val = (secret if secret is not None else os.getenv("SHOPIFY_WEBHOOK_SECRET", "")).strip()
+    if not secret_val or not hmac_header or not isinstance(raw_body, (bytes, bytearray)):
+        return False
+    digest = hmac.new(secret_val.encode("utf-8"), bytes(raw_body), hashlib.sha256).digest()
+    expected = base64.b64encode(digest).decode("ascii")
+    return hmac.compare_digest(expected, str(hmac_header).strip())
 
 
 class CommerceSync:
@@ -193,6 +210,86 @@ class CommerceSync:
         except Exception as e:
             print(f"[!] Erro ao chamar Evolution API: {e}")
             return {"status": "error", "message": str(e)}
+
+    def process_order_webhook(
+        self,
+        payload: Dict[str, Any],
+        event_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Process an incoming POD order/fulfillment webhook idempotently."""
+        if not isinstance(payload, dict):
+            raise ValueError("Webhook payload must be a JSON object")
+
+        order_id = str(
+            payload.get("id")
+            or payload.get("order_id")
+            or payload.get("order_number")
+            or ""
+        ).strip()
+        if not order_id:
+            raise ValueError("Missing order identifier in webhook payload")
+
+        fulfillment_status = str(
+            payload.get("fulfillment_status")
+            or payload.get("financial_status")
+            or payload.get("status")
+            or "created"
+        ).strip()
+        extra_key = str(event_id).strip() if event_id and str(event_id).strip() else fulfillment_status
+        idem_key = self.build_idempotency_key(
+            "webhook_order",
+            external_order_id=order_id,
+            extra=extra_key,
+        )
+        cached = self._get_cached_result(idem_key)
+        if cached is not None:
+            return cached
+
+        line_items = payload.get("line_items") if isinstance(payload.get("line_items"), list) else []
+        first_item = line_items[0] if line_items and isinstance(line_items[0], dict) else {}
+        sku = str(first_item.get("sku") or payload.get("sku") or f"POD-{order_id}").strip()
+        title = str(first_item.get("title") or payload.get("title") or f"POD Order {order_id}").strip()
+        try:
+            price = float(first_item.get("price") or payload.get("total_price") or 99.90)
+        except (TypeError, ValueError):
+            price = 99.90
+
+        bling_result = self.register_product_bling({
+            "external_order_id": order_id,
+            "sku": sku,
+            "title": title,
+            "price": price,
+        })
+
+        customer = payload.get("customer") if isinstance(payload.get("customer"), dict) else {}
+        phone = str(customer.get("phone") or payload.get("phone") or "").strip()
+        customer_name = str(
+            customer.get("first_name")
+            or customer.get("name")
+            or payload.get("customer_name")
+            or "Cliente"
+        ).strip()
+
+        result: Dict[str, Any] = {
+            "status": "processed",
+            "order_id": order_id,
+            "sku": sku,
+            "fulfillment_status": fulfillment_status,
+            "idempotency_key": idem_key,
+            "bling_result": bling_result,
+        }
+        if phone:
+            wa_status = "enviado" if fulfillment_status == "fulfilled" else "producao"
+            result["whatsapp_result"] = self.send_whatsapp_order_update(
+                phone=phone,
+                customer_name=customer_name,
+                status=wa_status,
+                tracking_code=payload.get("tracking_number"),
+                external_order_id=order_id,
+                sku=sku,
+            )
+
+        return self._record_result(idem_key, result)
 
 
 if __name__ == "__main__":
