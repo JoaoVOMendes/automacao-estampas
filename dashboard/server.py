@@ -10,6 +10,7 @@ import os
 import sys
 import json
 import subprocess
+import threading
 from http.server import HTTPServer, SimpleHTTPRequestHandler
 import urllib.parse
 from PIL import Image
@@ -20,6 +21,7 @@ PUBLIC_DIR = os.path.join(os.path.dirname(__file__), "public")
 OUTPUTS_DIR = os.path.join(BASE_DIR, "assets", "outputs")
 TEMPLATES_DIR = os.path.join(BASE_DIR, "assets", "templates")
 METADATA_FILE = os.path.join(os.path.dirname(__file__), "metadata.json")
+METADATA_LOCK = threading.Lock()
 ORCHESTRATOR_SCRIPT = os.path.join(BASE_DIR, "agent", "orchestrator.py")
 WEBHOOK_IDEMPOTENCY_STORE = {}
 
@@ -44,18 +46,79 @@ from marketplace_connector import (
 
 
 def load_metadata():
-    if not os.path.exists(METADATA_FILE):
-        return {"favorites": [], "top_sellers": [], "published": []}
-    try:
-        with open(METADATA_FILE, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
-        return {"favorites": [], "top_sellers": [], "published": []}
+    with METADATA_LOCK:
+        if not os.path.exists(METADATA_FILE):
+            return {"favorites": [], "top_sellers": [], "published": []}
+        try:
+            with open(METADATA_FILE, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            return {"favorites": [], "top_sellers": [], "published": []}
 
 
 def save_metadata(data):
-    with open(METADATA_FILE, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, ensure_ascii=False)
+    with METADATA_LOCK:
+        os.makedirs(os.path.dirname(os.path.abspath(METADATA_FILE)), exist_ok=True)
+        tmp_path = f"{METADATA_FILE}.tmp"
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2, ensure_ascii=False)
+        os.replace(tmp_path, METADATA_FILE)
+
+
+def _validate_filename(filename):
+    if (
+        not isinstance(filename, str)
+        or not filename.strip()
+        or "/" in filename
+        or "\\" in filename
+        or ".." in filename
+    ):
+        return None
+    return filename.strip()
+
+
+def _build_approval_queue(meta, status_filter=None):
+    approved_set = set(meta.get("approved", []))
+    rejected_map = meta.get("rejected", {})
+    if not isinstance(rejected_map, dict):
+        rejected_map = {}
+    favorites = set(meta.get("favorites", []))
+    top_sellers = set(meta.get("top_sellers", []))
+    published = set(meta.get("published", []))
+
+    counts = {"pending": 0, "approved": 0, "rejected": 0, "total": 0}
+    items = []
+    if os.path.exists(OUTPUTS_DIR):
+        for name in os.listdir(OUTPUTS_DIR):
+            fpath = os.path.join(OUTPUTS_DIR, name)
+            if not os.path.isfile(fpath):
+                continue
+            stat = os.stat(fpath)
+            if name in approved_set:
+                item_status, reason = "approved", None
+            elif name in rejected_map:
+                entry = rejected_map[name]
+                item_status = "rejected"
+                reason = entry.get("reason") if isinstance(entry, dict) else str(entry)
+            else:
+                item_status, reason = "pending", None
+            counts[item_status] += 1
+            counts["total"] += 1
+            if status_filter and item_status != status_filter:
+                continue
+            items.append({
+                "filename": name,
+                "name": name,
+                "url": f"/outputs/{name}",
+                "status": item_status,
+                "reason": reason,
+                "isFavorite": name in favorites,
+                "isTopSeller": name in top_sellers,
+                "isPublished": name in published,
+                "updatedAt": stat.st_mtime,
+            })
+    items.sort(key=lambda x: (-x["updatedAt"], x["filename"]))
+    return items, counts
 
 
 class EstampasHandler(SimpleHTTPRequestHandler):
@@ -101,6 +164,22 @@ class EstampasHandler(SimpleHTTPRequestHandler):
                 self.send_json({"success": False, "error": "Parametros de custo invalidos"}, 400)
                 return
             self.send_json({"success": True, **summary})
+            return
+
+        if self.path.split("?")[0] == "/api/products/queue":
+            query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            raw_status = query.get("status", [None])[0]
+            status_filter = raw_status.strip().lower() if isinstance(raw_status, str) and raw_status.strip() else None
+            if status_filter and status_filter not in ("pending", "approved", "rejected"):
+                self.send_json({"success": False, "error": "status invalido"}, 400)
+                return
+            items, counts = _build_approval_queue(load_metadata(), status_filter=status_filter)
+            self.send_json({
+                "success": True,
+                "status": status_filter or "all",
+                "counts": counts,
+                "items": items,
+            })
             return
 
         if self.path == "/api/outputs":
@@ -404,7 +483,8 @@ class EstampasHandler(SimpleHTTPRequestHandler):
             return
 
         # 8. Aprovar / Reprovar Produto
-        if self.path.split("?")[0] == "/api/products/approve":
+        if self.path.split("?")[0] in ("/api/products/approve", "/api/products/reject"):
+            is_reject = self.path.split("?")[0] == "/api/products/reject"
             length = int(self.headers.get("Content-Length", 0))
             try:
                 body = json.loads(self.rfile.read(length).decode("utf-8")) if length > 0 else {}
@@ -412,26 +492,49 @@ class EstampasHandler(SimpleHTTPRequestHandler):
                 self.send_json({"error": "JSON invalido"}, 400)
                 return
 
-            filename = body.get("filename")
-            if (
-                not isinstance(filename, str)
-                or not filename.strip()
-                or "/" in filename
-                or "\\" in filename
-                or ".." in filename
-            ):
+            filename = _validate_filename(body.get("filename"))
+            if not filename:
                 self.send_json({"error": "filename invalido"}, 400)
                 return
 
-            filename = filename.strip()
+            if is_reject:
+                raw_reason = body.get("reason")
+                if not isinstance(raw_reason, str) or not raw_reason.strip():
+                    self.send_json({"error": "reason obrigatorio"}, 400)
+                    return
+                reason = raw_reason.strip()
+                meta = load_metadata()
+                approved_list = [f for f in meta.get("approved", []) if f != filename]
+                rejected_map = meta.get("rejected", {})
+                if not isinstance(rejected_map, dict):
+                    rejected_map = {}
+                rejected_map[filename] = {"reason": reason}
+                meta["approved"] = approved_list
+                meta["rejected"] = rejected_map
+                save_metadata(meta)
+                self.send_json({
+                    "success": True,
+                    "filename": filename,
+                    "status": "rejected",
+                    "reason": reason,
+                    "rejected_count": len(rejected_map),
+                })
+                return
+
             approved = bool(body.get("approved", True))
             meta = load_metadata()
             approved_list = meta.get("approved", [])
+            rejected_map = meta.get("rejected", {})
+            if not isinstance(rejected_map, dict):
+                rejected_map = {}
             if approved and filename not in approved_list:
                 approved_list.append(filename)
             elif not approved and filename in approved_list:
                 approved_list.remove(filename)
+            if approved:
+                rejected_map.pop(filename, None)
             meta["approved"] = approved_list
+            meta["rejected"] = rejected_map
             save_metadata(meta)
             self.send_json({
                 "success": True,

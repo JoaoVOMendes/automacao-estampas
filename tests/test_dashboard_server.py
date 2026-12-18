@@ -218,3 +218,59 @@ def test_orders_webhook_hmac_and_idempotency(dashboard_url, monkeypatch):
         timeout=5,
     )
     assert missing_id.status_code == 400
+
+
+def test_products_queue_filter_and_reject_lifecycle(dashboard_url, tmp_path):
+    base_url, meta_file = dashboard_url
+    outputs_dir = tmp_path / "outputs"
+    (outputs_dir / "SECOND_300dpi.png").write_bytes(b"png-stub-2")
+    (outputs_dir / "THIRD_300dpi.png").write_bytes(b"png-stub-3")
+
+    assert requests.post(
+        f"{base_url}/api/products/approve",
+        json={"filename": "SAMPLE_300dpi.png", "approved": True},
+        timeout=5,
+    ).status_code == 200
+
+    rej = requests.post(
+        f"{base_url}/api/products/reject",
+        json={"filename": "SECOND_300dpi.png", "reason": "  Baixo contraste na estampa  "},
+        timeout=5,
+    )
+    assert rej.status_code == 200
+    assert rej.json() == {
+        "success": True,
+        "filename": "SECOND_300dpi.png",
+        "status": "rejected",
+        "reason": "Baixo contraste na estampa",
+        "rejected_count": 1,
+    }
+
+    saved = json.loads(meta_file.read_text(encoding="utf-8"))
+    assert saved["rejected"] == {"SECOND_300dpi.png": {"reason": "Baixo contraste na estampa"}}
+
+    q_all = requests.get(f"{base_url}/api/products/queue", timeout=5)
+    assert q_all.status_code == 200
+    assert q_all.json()["counts"] == {"pending": 1, "approved": 1, "rejected": 1, "total": 3}
+
+    q_pending = requests.get(f"{base_url}/api/products/queue?status=pending", timeout=5).json()
+    assert [i["filename"] for i in q_pending["items"]] == ["THIRD_300dpi.png"]
+
+    q_approved = requests.get(f"{base_url}/api/products/queue?status=approved", timeout=5).json()
+    assert [i["filename"] for i in q_approved["items"]] == ["SAMPLE_300dpi.png"]
+
+    q_rejected = requests.get(f"{base_url}/api/products/queue?status=rejected", timeout=5).json()
+    assert q_rejected["items"][0]["filename"] == "SECOND_300dpi.png"
+    assert q_rejected["items"][0]["reason"] == "Baixo contraste na estampa"
+
+    assert requests.post(
+        f"{base_url}/api/products/approve",
+        json={"filename": "SECOND_300dpi.png", "approved": True},
+        timeout=5,
+    ).status_code == 200
+    q_rej_after = requests.get(f"{base_url}/api/products/queue?status=rejected", timeout=5).json()
+    assert q_rej_after["items"] == []
+
+    assert requests.get(f"{base_url}/api/products/queue?status=unknown", timeout=5).status_code == 400
+    for bad in [{}, {"filename": "THIRD_300dpi.png"}, {"filename": "THIRD_300dpi.png", "reason": "  "}, {"filename": "../x.png", "reason": "bad"}]:
+        assert requests.post(f"{base_url}/api/products/reject", json=bad, timeout=5).status_code == 400
