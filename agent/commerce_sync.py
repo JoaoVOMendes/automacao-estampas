@@ -8,10 +8,118 @@ Módulo de Integração com E-commerce & Notificações de Pós-Venda:
 import base64
 import hashlib
 import hmac
+import json
 import os
+import tempfile
+import threading
 import time
 import requests
-from typing import Callable, Dict, Any, Optional
+from pathlib import Path
+from typing import Any, Callable, Dict, MutableMapping, Optional, Union
+
+
+class FileIdempotencyStore:
+    """Thread-safe JSON file idempotency store with TTL and atomic writes."""
+
+    def __init__(
+        self,
+        file_path: Union[str, Path],
+        ttl_seconds: Optional[float] = 86400.0,
+        clock_fn: Optional[Callable[[], float]] = None,
+    ):
+        self.file_path = os.path.abspath(str(file_path))
+        self.ttl_seconds = None if ttl_seconds is None else max(0.0, float(ttl_seconds))
+        self._clock = clock_fn or time.time
+        self._lock = threading.Lock()
+
+    def _load_unlocked(self) -> tuple[Dict[str, Dict[str, Any]], bool]:
+        if not os.path.exists(self.file_path):
+            return {}, False
+        try:
+            with open(self.file_path, "r", encoding="utf-8") as handle:
+                raw = json.load(handle)
+        except (OSError, ValueError):
+            return {}, False
+        if not isinstance(raw, dict):
+            return {}, False
+
+        now = self._clock()
+        cleaned: Dict[str, Dict[str, Any]] = {}
+        dirty = False
+        for key, entry in raw.items():
+            if not isinstance(key, str) or not isinstance(entry, dict) or "value" not in entry:
+                dirty = True
+                continue
+            expires_at = entry.get("expires_at")
+            if expires_at is not None and now >= float(expires_at):
+                dirty = True
+                continue
+            cleaned[key] = {"value": entry["value"], "expires_at": expires_at}
+        return cleaned, dirty
+
+    def _save_unlocked(self, data: Dict[str, Dict[str, Any]]) -> None:
+        parent = os.path.dirname(self.file_path) or "."
+        os.makedirs(parent, exist_ok=True)
+        fd, tmp_path = tempfile.mkstemp(prefix=".idem_", suffix=".tmp", dir=parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(data, handle, ensure_ascii=False, indent=2)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp_path, self.file_path)
+        except Exception:
+            if os.path.exists(tmp_path):
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+            raise
+
+    def get(self, key: str, default: Any = None) -> Any:
+        with self._lock:
+            data, dirty = self._load_unlocked()
+            if dirty:
+                self._save_unlocked(data)
+            entry = data.get(key)
+            return dict(entry["value"]) if entry is not None else default
+
+    def __contains__(self, key: object) -> bool:
+        return isinstance(key, str) and self.get(key) is not None
+
+    def __getitem__(self, key: str) -> Dict[str, Any]:
+        value = self.get(key)
+        if value is None:
+            raise KeyError(key)
+        return value
+
+    def __setitem__(self, key: str, value: Dict[str, Any]) -> None:
+        with self._lock:
+            data, _ = self._load_unlocked()
+            expires_at = None if self.ttl_seconds is None else self._clock() + self.ttl_seconds
+            data[key] = {"value": dict(value), "expires_at": expires_at}
+            self._save_unlocked(data)
+
+    def __len__(self) -> int:
+        with self._lock:
+            data, dirty = self._load_unlocked()
+            if dirty:
+                self._save_unlocked(data)
+            return len(data)
+
+    def prune(self) -> int:
+        with self._lock:
+            if not os.path.exists(self.file_path):
+                return 0
+            try:
+                with open(self.file_path, "r", encoding="utf-8") as handle:
+                    raw = json.load(handle)
+                before = len(raw) if isinstance(raw, dict) else 0
+            except (OSError, ValueError):
+                before = 0
+            data, dirty = self._load_unlocked()
+            if dirty:
+                self._save_unlocked(data)
+            return max(0, before - len(data))
 
 
 def verify_shopify_hmac(
@@ -39,7 +147,7 @@ class CommerceSync:
         backoff_base: float = 0.5,
         backoff_max: float = 8.0,
         sleep_fn: Optional[Callable[[float], None]] = None,
-        idempotency_store: Optional[Dict[str, Dict[str, Any]]] = None,
+        idempotency_store: Optional[MutableMapping[str, Dict[str, Any]]] = None,
     ):
         self.bling_api_key = bling_api_key or os.getenv("BLING_API_KEY", "")
         self.evolution_url = evolution_url or os.getenv("EVOLUTION_API_URL", "http://localhost:8080")
@@ -69,9 +177,11 @@ class CommerceSync:
         return key
 
     def _get_cached_result(self, idem_key: Optional[str]) -> Optional[Dict[str, Any]]:
-        if not idem_key or idem_key not in self._idempotency_store:
+        if not idem_key:
             return None
-        cached = self._idempotency_store[idem_key]
+        cached = self._idempotency_store.get(idem_key)
+        if cached is None:
+            return None
         return {**cached, "idempotent_replay": True, "idempotency_key": idem_key}
 
     def _record_result(self, idem_key: Optional[str], result: Dict[str, Any]) -> Dict[str, Any]:

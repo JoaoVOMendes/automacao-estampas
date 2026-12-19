@@ -23,14 +23,23 @@ TEMPLATES_DIR = os.path.join(BASE_DIR, "assets", "templates")
 METADATA_FILE = os.path.join(os.path.dirname(__file__), "metadata.json")
 METADATA_LOCK = threading.Lock()
 ORCHESTRATOR_SCRIPT = os.path.join(BASE_DIR, "agent", "orchestrator.py")
-WEBHOOK_IDEMPOTENCY_STORE = {}
+WEBHOOK_IDEMPOTENCY_FILE = os.getenv(
+    "WEBHOOK_IDEMPOTENCY_FILE",
+    os.path.join(os.path.dirname(__file__), "webhook_idempotency.json"),
+)
+WEBHOOK_IDEMPOTENCY_TTL_SECONDS = float(os.getenv("WEBHOOK_IDEMPOTENCY_TTL_SECONDS", "86400"))
 
 # Garante acesso aos módulos do agente
 sys.path.append(os.path.join(BASE_DIR, "agent"))
 from image_pipeline import GraphicPipeline
 from mockup_engine import MockupEngine
 from product_builder import ProductBuilder
-from commerce_sync import CommerceSync, verify_shopify_hmac
+from commerce_sync import CommerceSync, FileIdempotencyStore, verify_shopify_hmac
+
+WEBHOOK_IDEMPOTENCY_STORE = FileIdempotencyStore(
+    WEBHOOK_IDEMPOTENCY_FILE,
+    ttl_seconds=WEBHOOK_IDEMPOTENCY_TTL_SECONDS,
+)
 from image_generator import HybridImageGenerator
 from trends_analyzer import TrendsAnalyzer
 from precision_cutout import PrecisionCutout
