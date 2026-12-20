@@ -10,6 +10,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import tempfile
 import threading
 import time
@@ -285,9 +286,10 @@ class CommerceSync:
         if cached is not None:
             return cached
 
+        clean_tracking = self.sanitize_tracking_code(tracking_code)
         messages = {
             "producao": f"Olá {customer_name}! Sua estampa exclusiva acabou de entrar na nossa linha de produção têxtil. Logo mais enviamos seu rastreio!",
-            "enviado": f"Boa notícia, {customer_name}! Seu pedido foi postado! 🚀 Acompanhe a entrega com o código: {tracking_code or 'rastreio_pendente'}",
+            "enviado": f"Boa notícia, {customer_name}! Seu pedido foi postado! 🚀 Acompanhe a entrega com o código: {clean_tracking or 'rastreio_pendente'}",
             "entregue": f"Olá {customer_name}! Constatamos que sua camiseta chegou! Esperamos que ame a estampa. Use o cupom VIP10 para 10% OFF na próxima compra!"
         }
 
@@ -400,6 +402,72 @@ class CommerceSync:
             )
 
         return self._record_result(idem_key, result)
+
+    @staticmethod
+    def sanitize_tracking_code(tracking_code: Optional[Any]) -> Optional[str]:
+        """Normalize tracking code to uppercase alphanumeric/hyphen tokens."""
+        if tracking_code is None:
+            return None
+        cleaned = re.sub(r"[^A-Z0-9_-]", "", str(tracking_code).strip().upper())
+        return cleaned if cleaned and any(ch.isalnum() for ch in cleaned) else None
+
+    def process_fulfillment_batch(
+        self,
+        items: Any,
+        default_status: str = "enviado",
+    ) -> Dict[str, Any]:
+        """Process a batch of fulfillment notifications and summarize failures."""
+        if isinstance(items, (str, bytes, dict)) or not hasattr(items, "__iter__"):
+            raise ValueError("Batch items must be an iterable of fulfillment objects")
+
+        batch = list(items)
+        results, failures = [], []
+        errors_by_type: Dict[str, int] = {}
+
+        def _fail(idx: int, order_id: Optional[str], reason: str, message: str) -> None:
+            errors_by_type[reason] = errors_by_type.get(reason, 0) + 1
+            failures.append({"index": idx, "order_id": order_id, "reason": reason, "error": message})
+            results.append({"index": idx, "order_id": order_id, "status": "error", "error": message})
+
+        for idx, item in enumerate(batch):
+            if not isinstance(item, dict):
+                _fail(idx, None, "invalid_item", "Fulfillment item must be a dict")
+                continue
+            order_id = str(item.get("order_id") or item.get("external_order_id") or "").strip() or None
+            phone = str(item.get("phone") or "").strip()
+            if not phone:
+                _fail(idx, order_id, "missing_phone", "Missing customer phone")
+                continue
+            customer_name = str(item.get("customer_name") or "Cliente").strip() or "Cliente"
+            status = str(item.get("status") or default_status).strip() or default_status
+            raw_tracking = item.get("tracking_code") if item.get("tracking_code") is not None else item.get("tracking_number")
+            clean_tracking = self.sanitize_tracking_code(raw_tracking)
+            sku = str(item.get("sku") or "").strip() or None
+            try:
+                wa_res = self.send_whatsapp_order_update(
+                    phone=phone, customer_name=customer_name, status=status,
+                    tracking_code=clean_tracking, external_order_id=order_id, sku=sku,
+                )
+            except Exception as exc:
+                _fail(idx, order_id, "exception", str(exc))
+                continue
+            if isinstance(wa_res, dict) and wa_res.get("status") == "error":
+                _fail(idx, order_id, "delivery_error", str(wa_res.get("message") or "WhatsApp delivery failed"))
+                continue
+            results.append({"index": idx, "order_id": order_id, "status": "success", "tracking_code": clean_tracking, "result": wa_res})
+
+        total, failed = len(batch), len(failures)
+        succeeded = total - failed
+        batch_status = "empty" if total == 0 else ("completed" if failed == 0 else ("failed" if succeeded == 0 else "partial_failure"))
+        return {
+            "status": batch_status, "total": total, "succeeded": succeeded, "failed": failed,
+            "results": results, "failures": failures,
+            "failure_summary": {
+                "count": failed,
+                "order_ids": [f["order_id"] for f in failures if f["order_id"] is not None],
+                "errors_by_type": errors_by_type,
+            },
+        }
 
 
 if __name__ == "__main__":

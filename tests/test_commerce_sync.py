@@ -273,3 +273,50 @@ def test_file_idempotency_store_atomic_write_preserves_existing(tmp_path, monkey
     assert reloaded.get("k1") == {"status": "initial"}
     assert reloaded.get("k2") is None
     assert [p.name for p in tmp_path.iterdir()] == ["atomic.json"]
+
+
+def test_sanitize_tracking_code_normalizes_and_rejects_empty():
+    assert CommerceSync.sanitize_tracking_code("  br 123-456\n!@# ") == "BR123-456"
+    assert CommerceSync.sanitize_tracking_code("qb_987") == "QB_987"
+    assert CommerceSync.sanitize_tracking_code("  ---  ") is None
+    assert CommerceSync.sanitize_tracking_code(None) is None
+
+
+def test_process_fulfillment_batch_sanitizes_tracking_and_is_idempotent(monkeypatch):
+    sent = []
+
+    def fake_post(url, json=None, headers=None, timeout=10):
+        sent.append(json)
+        return _FakeResponse(200, {"status": "sent", "idx": len(sent)})
+
+    monkeypatch.setattr(commerce_mod.requests, "post", fake_post)
+    sync = CommerceSync(evolution_key="evo-token")
+    items = [
+        {"order_id": "ORD-101", "phone": "5511999991111", "customer_name": "Carla", "tracking_code": "  br 998-77\n ", "sku": "SKU-1"},
+        {"order_id": "ORD-102", "phone": "5511999992222", "customer_name": "Joao", "tracking_number": "aa1122bb"},
+    ]
+    first = sync.process_fulfillment_batch(items)
+    replay = sync.process_fulfillment_batch(items)
+
+    assert first["status"] == "completed" and first["succeeded"] == 2 and first["failed"] == 0
+    assert first["results"][0]["tracking_code"] == "BR998-77"
+    assert "BR998-77" in sent[0]["textMessage"]["text"] and "AA1122BB" in sent[1]["textMessage"]["text"]
+    assert len(sent) == 2 and replay["results"][0]["result"]["idempotent_replay"] is True
+
+
+def test_process_fulfillment_batch_partial_failure_summary(monkeypatch):
+    def fake_post(url, json=None, headers=None, timeout=10):
+        return _FakeResponse(500, {"error": "down"}) if json["number"] == "5511000000000" else _FakeResponse(200, {"status": "sent"})
+
+    monkeypatch.setattr(commerce_mod.requests, "post", fake_post)
+    summary = CommerceSync(evolution_key="evo-token").process_fulfillment_batch([
+        {"order_id": "ORD-OK", "phone": "5511911112222", "tracking_code": "br-10"},
+        {"order_id": "ORD-NOPHONE", "phone": "  ", "tracking_code": "br-20"},
+        {"order_id": "ORD-ERR", "phone": "5511000000000", "tracking_code": "br-30"},
+        "invalid-entry",
+    ])
+    assert summary["status"] == "partial_failure" and summary["succeeded"] == 1 and summary["failed"] == 3
+    assert summary["failure_summary"] == {
+        "count": 3, "order_ids": ["ORD-NOPHONE", "ORD-ERR"],
+        "errors_by_type": {"missing_phone": 1, "delivery_error": 1, "invalid_item": 1},
+    }
