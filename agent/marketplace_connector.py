@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import csv
+import io
 import os
 from abc import ABC, abstractmethod
 from typing import Any, Callable, Dict, List, Mapping, Optional, Protocol, runtime_checkable
@@ -371,6 +373,47 @@ def summarize_metadata_costs(
         },
         "items": items,
     }
+
+
+_COSTS_CSV_COLUMNS = (
+    "sku", "source_key", "quantity", "sale_price", "cogs", "marketplace_fee",
+    "taxes", "total_cost", "net_profit", "margin_percent",
+    "total_revenue", "total_cogs", "total_net_profit", "used_defaults",
+)
+
+
+def _sanitize_csv_cell(value: Any) -> Any:
+    """Neutralize spreadsheet formula triggers and embedded newlines in CSV text cells."""
+    if not isinstance(value, str):
+        return value
+    cleaned = value.replace("\r", " ").replace("\n", " ")
+    if cleaned.lstrip()[:1] in ("=", "+", "-", "@") or cleaned[:1] == "\t":
+        return f"'{cleaned}"
+    return cleaned
+
+
+def export_costs_csv(
+    metadata: Optional[Mapping[str, Any]],
+    *,
+    default_price: float = DEFAULT_SALE_PRICE,
+    default_cogs: float = DEFAULT_COGS,
+    default_fee_percent: float = DEFAULT_MARKETPLACE_FEE_PERCENT,
+    default_tax_percent: float = DEFAULT_TAX_PERCENT,
+) -> str:
+    """Serialize per-SKU COGS, sale price, and estimated net margin to a sanitized CSV string."""
+    report = summarize_metadata_costs(
+        metadata,
+        default_price=default_price,
+        default_cogs=default_cogs,
+        default_fee_percent=default_fee_percent,
+        default_tax_percent=default_tax_percent,
+    )
+    buf = io.StringIO()
+    writer = csv.writer(buf, lineterminator="\n")
+    writer.writerow(_COSTS_CSV_COLUMNS)
+    for item in report["items"]:
+        writer.writerow([_sanitize_csv_cell(item.get(col)) for col in _COSTS_CSV_COLUMNS])
+    return buf.getvalue()
 
 
 def get_connector(name: Optional[str] = None, **kwargs: Any) -> MarketplaceConnector:

@@ -5,6 +5,7 @@ from agent.marketplace_connector import (
     MarketplaceConnectorProtocol,
     PrintfulStubConnector,
     ShopifyStubConnector,
+    export_costs_csv,
     get_connector,
     list_connectors,
     register_connector,
@@ -95,3 +96,22 @@ def test_stub_connectors_validate_inputs():
         conn.get_order_status("   ")
     with pytest.raises(ValueError, match="quantity"):
         conn.sync_inventory("SKU-1", -1)
+
+
+def test_export_costs_csv_includes_margins_and_sanitizes_formulas():
+    import csv, io
+
+    assert export_costs_csv(None).splitlines()[0].startswith("sku,source_key,quantity,sale_price,cogs,")
+    csv_text = export_costs_csv({
+        "sku_costs": {
+            "=CMD('calc')\r\nline2": {"sku": "=BAD_SKU", "sale_price": 100.0, "cogs": 40.0, "quantity": 2},
+            " +SUM(1,2)": {"sku": "-NEG", "sale_price": 50.0, "cogs": 20.0},
+            "\tTAB": {"sku": "@AT", "sale_price": 80.0, "cogs": 30.0},
+        }
+    })
+    rows = list(csv.DictReader(io.StringIO(csv_text)))
+    assert len(rows) == 3
+    assert (rows[0]["sku"], rows[0]["source_key"]) == ("'=BAD_SKU", "'=CMD('calc')  line2")
+    assert (rows[0]["cogs"], rows[0]["sale_price"], rows[0]["net_profit"], rows[0]["margin_percent"]) == ("40.0", "100.0", "42.0", "42.0")
+    assert (rows[1]["sku"], rows[1]["source_key"]) == ("'-NEG", "' +SUM(1,2)")
+    assert (rows[2]["sku"], rows[2]["source_key"]) == ("'@AT", "'\tTAB")

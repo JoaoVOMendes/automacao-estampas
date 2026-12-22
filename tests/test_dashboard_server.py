@@ -1,6 +1,8 @@
 import base64
+import csv
 import hashlib
 import hmac
+import io
 import json
 import threading
 from http.server import HTTPServer
@@ -159,6 +161,18 @@ def test_costs_summary_endpoint_uses_explicit_and_safe_defaults(dashboard_url):
 
     bad_q = requests.get(f"{base_url}/api/costs/summary?default_cogs=-5", timeout=5)
     assert bad_q.status_code == 400
+
+    csv_res = requests.get(f"{base_url}/api/costs/export.csv", timeout=5)
+    assert csv_res.status_code == 200
+    assert csv_res.headers["Content-Type"] == "text/csv; charset=utf-8"
+    assert 'filename="costs_export.csv"' in csv_res.headers.get("Content-Disposition", "")
+    rows = {r["sku"]: r for r in csv.DictReader(io.StringIO(csv_res.text))}
+    assert rows["TSHIRT-CUSTOM"]["cogs"] == "45.0"
+    assert rows["TSHIRT-CUSTOM"]["sale_price"] == "120.0"
+    assert rows["TSHIRT-CUSTOM"]["net_profit"] == "53.4"
+    assert rows["TSHIRT-CUSTOM"]["margin_percent"] == "44.5"
+    assert rows["TSHIRT-SAMPLE"]["used_defaults"] == "True"
+    assert requests.get(f"{base_url}/api/costs/export.csv?default_cogs=-1", timeout=5).status_code == 400
 
 
 def test_orders_webhook_hmac_and_idempotency(dashboard_url, monkeypatch):

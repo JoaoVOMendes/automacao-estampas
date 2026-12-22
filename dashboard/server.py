@@ -50,6 +50,7 @@ from marketplace_connector import (
     DEFAULT_MARKETPLACE_FEE_PERCENT,
     DEFAULT_SALE_PRICE,
     DEFAULT_TAX_PERCENT,
+    export_costs_csv,
     summarize_metadata_costs,
 )
 
@@ -130,6 +131,25 @@ def _build_approval_queue(meta, status_filter=None):
     return items, counts
 
 
+def _parse_cost_query(path):
+    query = urllib.parse.parse_qs(urllib.parse.urlparse(path).query)
+
+    def _qfloat(key, default):
+        if key not in query:
+            return default
+        val = float(query[key][0])
+        if val < 0:
+            raise ValueError(key)
+        return val
+
+    return {
+        "default_price": _qfloat("default_price", DEFAULT_SALE_PRICE),
+        "default_cogs": _qfloat("default_cogs", DEFAULT_COGS),
+        "default_fee_percent": _qfloat("fee_percent", DEFAULT_MARKETPLACE_FEE_PERCENT),
+        "default_tax_percent": _qfloat("tax_percent", DEFAULT_TAX_PERCENT),
+    }
+
+
 class EstampasHandler(SimpleHTTPRequestHandler):
     def translate_path(self, path):
         if path.startswith("/outputs/"):
@@ -151,28 +171,28 @@ class EstampasHandler(SimpleHTTPRequestHandler):
             self.send_json({"status": "ok", "service": "automacao-estampas"})
             return
 
-        if self.path.split("?")[0] == "/api/costs/summary":
-            query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+        clean_path = self.path.split("?")[0]
+        if clean_path == "/api/costs/summary":
             try:
-                def _qfloat(key, default):
-                    if key not in query:
-                        return default
-                    val = float(query[key][0])
-                    if val < 0:
-                        raise ValueError(key)
-                    return val
-
-                summary = summarize_metadata_costs(
-                    load_metadata(),
-                    default_price=_qfloat("default_price", DEFAULT_SALE_PRICE),
-                    default_cogs=_qfloat("default_cogs", DEFAULT_COGS),
-                    default_fee_percent=_qfloat("fee_percent", DEFAULT_MARKETPLACE_FEE_PERCENT),
-                    default_tax_percent=_qfloat("tax_percent", DEFAULT_TAX_PERCENT),
-                )
+                summary = summarize_metadata_costs(load_metadata(), **_parse_cost_query(self.path))
             except (TypeError, ValueError):
                 self.send_json({"success": False, "error": "Parametros de custo invalidos"}, 400)
                 return
             self.send_json({"success": True, **summary})
+            return
+
+        if clean_path == "/api/costs/export.csv":
+            try:
+                csv_bytes = export_costs_csv(load_metadata(), **_parse_cost_query(self.path)).encode("utf-8")
+            except (TypeError, ValueError):
+                self.send_json({"success": False, "error": "Parametros de custo invalidos"}, 400)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "text/csv; charset=utf-8")
+            self.send_header("Content-Disposition", 'attachment; filename="costs_export.csv"')
+            self.send_header("Content-Length", str(len(csv_bytes)))
+            self.end_headers()
+            self.wfile.write(csv_bytes)
             return
 
         if self.path.split("?")[0] == "/api/products/queue":
