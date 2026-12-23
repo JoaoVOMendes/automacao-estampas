@@ -7,6 +7,7 @@ import io
 import os
 from abc import ABC, abstractmethod
 from typing import Any, Callable, Dict, List, Mapping, Optional, Protocol, runtime_checkable
+from urllib.parse import urlparse
 
 
 @runtime_checkable
@@ -424,3 +425,27 @@ def get_connector(name: Optional[str] = None, **kwargs: Any) -> MarketplaceConne
         available = ", ".join(list_connectors())
         raise ValueError(f"unknown marketplace connector '{key}' (available: {available})")
     return _CONNECTOR_REGISTRY[key](**kwargs)
+
+
+def validate_printfile_spec(
+    url: str,
+    width_px: Optional[int] = None,
+    height_px: Optional[int] = None,
+    min_dpi: int = 150,
+) -> Dict[str, Any]:
+    """Validate POD printfile HTTPS URL and minimum print resolution/dimensions."""
+    clean_url = str(url or "").strip()
+    parsed = urlparse(clean_url)
+    if parsed.scheme.lower() != "https" or not parsed.netloc or any(c.isspace() for c in clean_url):
+        raise ValueError("printfile url must be a valid https:// URL")
+    dpi = int(min_dpi)
+    if dpi < 150:
+        raise ValueError("min_dpi must be >= 150")
+    if (width_px is None) != (height_px is None):
+        raise ValueError("width_px and height_px must be provided together")
+    min_px = dpi * 10
+    w = int(width_px) if width_px is not None else None
+    h = int(height_px) if height_px is not None else None
+    if w is not None and (w < min_px or h < min_px):
+        raise ValueError(f"printfile dimensions {w}x{h} below minimum {min_px}px at {dpi} DPI")
+    return {"url": clean_url, "width_px": w, "height_px": h, "min_dpi": dpi, "min_dimension_px": min_px, "valid": True}

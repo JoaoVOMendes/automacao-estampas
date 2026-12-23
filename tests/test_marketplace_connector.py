@@ -9,6 +9,7 @@ from agent.marketplace_connector import (
     get_connector,
     list_connectors,
     register_connector,
+    validate_printfile_spec,
 )
 
 
@@ -115,3 +116,12 @@ def test_export_costs_csv_includes_margins_and_sanitizes_formulas():
     assert (rows[0]["cogs"], rows[0]["sale_price"], rows[0]["net_profit"], rows[0]["margin_percent"]) == ("40.0", "100.0", "42.0", "42.0")
     assert (rows[1]["sku"], rows[1]["source_key"]) == ("'-NEG", "' +SUM(1,2)")
     assert (rows[2]["sku"], rows[2]["source_key"]) == ("'@AT", "'\tTAB")
+
+
+def test_validate_printfile_spec_checks_https_and_pod_dimensions():
+    ok = validate_printfile_spec(" https://cdn.example.com/art.png ", 1800, 2400)
+    assert ok == {"url": "https://cdn.example.com/art.png", "width_px": 1800, "height_px": 2400, "min_dpi": 150, "min_dimension_px": 1500, "valid": True}
+    assert validate_printfile_spec("https://cdn.example.com/art.png")["width_px"] is None
+    for args in [("http://cdn.example.com/art.png",), ("https://",), ("https://cdn.example.com/a.png", 1200, 1800), ("https://cdn.example.com/a.png", 1800, None), ("https://cdn.example.com/a.png", 1800, 1800, 72)]:
+        with pytest.raises(ValueError):
+            validate_printfile_spec(*args)
